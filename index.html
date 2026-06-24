@@ -162,6 +162,7 @@ const tossBtn=$("#tossBtn"), resetBtn=$("#resetBtn");
 let busy=false;
 function runToss(first){
   if(busy) return; busy=true;
+  try{if(window.SFX){SFX.toss();SFX.startMusic();}}catch(e){}
   $("#fixtures").style.display="none";
   pool.classList.add("shuffling");
   const btn=first?tossBtn:resetBtn;
@@ -169,6 +170,7 @@ function runToss(first){
   setTimeout(()=>{
     pool.classList.remove("shuffling");
     drawFixtures(freshOrder());
+    try{if(window.SFX)SFX.reveal();}catch(e){}
     $("#fixtures").style.display="block";
     tossBtn.style.display="none";
     resetBtn.style.display="block";
@@ -180,6 +182,97 @@ function runToss(first){
 }
 tossBtn.onclick=()=>runToss(true);
 resetBtn.onclick=()=>runToss(false);
+</script>
+<script>
+/* Audio: original royalty-free festive groove + SFX, all synthesized in-browser (no copyrighted audio). */
+(function(){
+  var AC=window.AudioContext||window.webkitAudioContext;
+  var ctx,master,comp,on=true,playing=false,sched=null,step=0,nextT=0,bpm=124;
+  function ensure(){
+    if(!AC) return null;
+    if(!ctx){
+      ctx=new AC();
+      master=ctx.createGain(); master.gain.value=0.55;
+      comp=ctx.createDynamicsCompressor();
+      master.connect(comp); comp.connect(ctx.destination);
+    }
+    if(ctx.state==='suspended') ctx.resume();
+    return ctx;
+  }
+  function blip(freq,t,dur,type,vol,glide){
+    var o=ctx.createOscillator(),g=ctx.createGain();
+    o.type=type||'sine'; o.frequency.setValueAtTime(freq,t);
+    if(glide) o.frequency.exponentialRampToValueAtTime(glide,t+dur);
+    g.gain.setValueAtTime(0.0001,t);
+    g.gain.exponentialRampToValueAtTime(vol,t+0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+    o.connect(g); g.connect(master); o.start(t); o.stop(t+dur+0.03);
+  }
+  function noise(t,dur,vol,freq,hp){
+    var n=Math.max(1,Math.floor(ctx.sampleRate*dur)),b=ctx.createBuffer(1,n,ctx.sampleRate),d=b.getChannelData(0);
+    for(var i=0;i<n;i++) d[i]=Math.random()*2-1;
+    var s=ctx.createBufferSource(); s.buffer=b;
+    var f=ctx.createBiquadFilter(); f.type=hp?'highpass':'lowpass'; f.frequency.value=freq||4000;
+    var g=ctx.createGain(); g.gain.setValueAtTime(vol,t); g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+    s.connect(f); f.connect(g); g.connect(master); s.start(t); s.stop(t+dur);
+  }
+  /* ---- SFX ---- */
+  function whistle(){ ensure(); if(!ctx||!on) return; var t=ctx.currentTime;
+    blip(1850,t,0.16,'square',0.16,2050);
+    blip(1850,t+0.2,0.34,'square',0.18,2200);
+    for(var i=0;i<7;i++) blip(i%2?2150:1900,t+0.2+i*0.045,0.05,'square',0.10);
+    noise(t,0.34,0.04,3200,true);
+  }
+  function cheer(){ ensure(); if(!ctx||!on) return; var t=ctx.currentTime;
+    var dur=1.5,n=Math.floor(ctx.sampleRate*dur),b=ctx.createBuffer(1,n,ctx.sampleRate),d=b.getChannelData(0);
+    for(var i=0;i<n;i++) d[i]=(Math.random()*2-1);
+    var s=ctx.createBufferSource(); s.buffer=b;
+    var f=ctx.createBiquadFilter(); f.type='bandpass'; f.frequency.value=1100; f.Q.value=0.6;
+    var g=ctx.createGain();
+    g.gain.setValueAtTime(0.0001,t);
+    g.gain.linearRampToValueAtTime(0.16,t+0.45);
+    g.gain.linearRampToValueAtTime(0.0001,t+dur);
+    s.connect(f); f.connect(g); g.connect(master); s.start(t); s.stop(t+dur);
+  }
+  function fanfare(){ ensure(); if(!ctx||!on) return; var t=ctx.currentTime;
+    var notes=[523.25,659.25,783.99,1046.5];
+    notes.forEach(function(fr,i){ blip(fr,t+i*0.11,0.32,'triangle',0.20); });
+    blip(180,t,0.45,'sawtooth',0.10,260);
+  }
+  /* ---- Background groove (original, cheerful C-major pentatonic) ---- */
+  var scale=[523.25,587.33,659.25,783.99,880.0];
+  var melody=[0,2,3,2, 4,3,2,0, 3,4,2,0, 1,2,1,-1];
+  var bassRoot=[65.41,65.41,65.41,65.41,87.31,87.31,87.31,87.31,98.0,98.0,98.0,98.0,73.42,73.42,73.42,73.42];
+  var bassHit=[1,0,0,1,0,1,0,1,1,0,0,1,0,1,0,1];
+  function scheduleStep(s,t){
+    var six=(60/bpm)/4;
+    if(s%4===0) blip(120,t,0.18,'sine',0.5,46);                 // kick
+    noise(t,0.028,(s%2?0.05:0.028),9000,true);                  // hat
+    if(s===4||s===12) noise(t,0.13,0.11,2200,false);            // clap
+    if(bassHit[s]) blip(bassRoot[s],t,six*0.9,'triangle',0.26); // bass
+    var m=melody[s];
+    if(m>=0){ blip(scale[m],t,six*0.92,'square',0.12); blip(scale[m]*2,t,six*0.5,'triangle',0.045); }
+  }
+  function loop(){
+    if(!playing||!ctx) return;
+    while(nextT < ctx.currentTime+0.2){ scheduleStep(step%16,nextT); nextT+=(60/bpm)/4; step++; }
+    sched=setTimeout(loop,40);
+  }
+  function startMusic(){ ensure(); if(!ctx||!on||playing) return; playing=true; step=0; nextT=ctx.currentTime+0.06; loop(); }
+  function stopMusic(){ playing=false; if(sched) clearTimeout(sched); }
+  function setOn(v){ on=v; if(on){ ensure(); startMusic(); } else { stopMusic(); } }
+  window.SFX={ toss:function(){try{whistle();}catch(e){}}, reveal:function(){try{fanfare();cheer();}catch(e){}},
+               startMusic:startMusic, stopMusic:stopMusic, setOn:setOn, get on(){return on;} };
+  function addBtn(){
+    var b=document.createElement('button');
+    b.id='audioToggle'; b.type='button'; b.setAttribute('aria-label','Toggle sound');
+    b.textContent='🔊';
+    b.style.cssText='position:fixed;top:12px;right:12px;z-index:60;width:44px;height:44px;border-radius:50%;border:1px solid rgba(255,255,255,.18);background:rgba(2,10,16,.85);color:#fff;font-size:18px;line-height:1;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.45)';
+    b.onclick=function(){ setOn(!on); b.textContent=on?'🔊':'🔇'; };
+    document.body.appendChild(b);
+  }
+  if(document.readyState!=='loading') addBtn(); else document.addEventListener('DOMContentLoaded',addBtn);
+})();
 </script>
 </body>
 </html>
